@@ -534,6 +534,23 @@ func BenchmarkRelaxed_many(b *testing.B) {
 	bench(b, Relaxed, inputMany)
 }
 
+// The compile benchmarks measure the one-time cost of the first call to
+// [Strict] or [Relaxed], including building the expression.
+
+func BenchmarkStrictCompile(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		regexp.MustCompile(strictExp()).Longest()
+	}
+}
+
+func BenchmarkRelaxedCompile(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		regexp.MustCompile(relaxedExp()).Longest()
+	}
+}
+
 var (
 	rxMatchingScheme     *regexp.Regexp
 	rxMatchingSchemeOnce sync.Once
