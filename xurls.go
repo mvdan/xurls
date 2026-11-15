@@ -177,17 +177,67 @@ var (
 	relaxedInit sync.Once
 )
 
+// anyOf matches any of strs. It writes them as a trie on their common prefixes,
+// which is cheaper to parse and compile than a flat alternation.
 func anyOf(strs ...string) string {
+	strs = slices.Clone(strs)
+	slices.Sort(strs)
+	strs = slices.Compact(strs)
 	var b strings.Builder
 	b.WriteString("(?:")
-	for i, s := range strs {
-		if i != 0 {
-			b.WriteByte('|')
-		}
-		b.WriteString(regexp.QuoteMeta(s))
+	if len(strs) > 0 {
+		writeTrie(&b, strs, 0)
 	}
 	b.WriteByte(')')
 	return b.String()
+}
+
+// writeTrie writes an expression matching the rest of the sorted and unique strs
+// after their first depth bytes, which they all share.
+func writeTrie(b *strings.Builder, strs []string, depth int) {
+	// Write the common prefix, ending on a rune boundary.
+	first, last := strs[0], strs[len(strs)-1]
+	n := depth
+	for n < len(first) && first[n] == last[n] {
+		n++
+	}
+	for n < len(first) && !utf8.RuneStart(first[n]) {
+		n--
+	}
+	b.WriteString(regexp.QuoteMeta(first[depth:n]))
+	// Only the first string, being the shortest, may end here.
+	optional := len(first) == n
+	if optional {
+		strs = strs[1:]
+		if len(strs) == 0 {
+			return
+		}
+	}
+	// Group the strings by their next rune. Groups which are a single rune
+	// go last, so that the parser merges them into one character class.
+	b.WriteString("(?:")
+	sep := false
+	for _, single := range []bool{false, true} {
+		for i := 0; i < len(strs); {
+			_, size := utf8.DecodeRuneInString(strs[i][n:])
+			j := i + 1
+			for j < len(strs) && strings.HasPrefix(strs[j][n:], strs[i][n:n+size]) {
+				j++
+			}
+			if single == (len(strs[i]) == n+size && j == i+1) {
+				if sep {
+					b.WriteByte('|')
+				}
+				sep = true
+				writeTrie(b, strs[i:j], n)
+			}
+			i = j
+		}
+	}
+	b.WriteByte(')')
+	if optional {
+		b.WriteByte('?')
+	}
 }
 
 // noAuthorityExp matches a scheme in [SchemesNoAuthority] at the start of a
