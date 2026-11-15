@@ -177,13 +177,18 @@ var (
 	relaxedInit sync.Once
 )
 
-// anyOf matches any of strs. It writes them as a trie on their common prefixes,
-// which is cheaper to parse and compile than a flat alternation.
-func anyOf(strs ...string) string {
-	strs = slices.Clone(strs)
+// anyOf matches any of the strings in lists. It writes them as a trie on their
+// common prefixes, which is cheaper to parse and compile than a flat alternation.
+func anyOf(lists ...[]string) string {
+	strs := slices.Concat(lists...)
 	slices.Sort(strs)
 	strs = slices.Compact(strs)
+	size := len("(?:)")
+	for _, s := range strs {
+		size += len(s) + len("|")
+	}
 	var b strings.Builder
+	b.Grow(size) // the size of a flat alternation, which the trie rarely exceeds
 	b.WriteString("(?:")
 	if len(strs) > 0 {
 		writeTrie(&b, strs, 0)
@@ -216,7 +221,7 @@ func writeTrie(b *strings.Builder, strs []string, depth int) {
 	// Group the strings by their next rune. Groups which are a single rune
 	// go last, so that the parser merges them into one character class.
 	b.WriteString("(?:")
-	sep := false
+	start := b.Len()
 	for _, single := range []bool{false, true} {
 		for i := 0; i < len(strs); {
 			_, size := utf8.DecodeRuneInString(strs[i][n:])
@@ -225,10 +230,9 @@ func writeTrie(b *strings.Builder, strs []string, depth int) {
 				j++
 			}
 			if single == (len(strs[i]) == n+size && j == i+1) {
-				if sep {
+				if b.Len() > start {
 					b.WriteByte('|')
 				}
-				sep = true
 				writeTrie(b, strs[i:j], n)
 			}
 			i = j
@@ -243,11 +247,11 @@ func writeTrie(b *strings.Builder, strs []string, depth int) {
 // noAuthorityExp matches a scheme in [SchemesNoAuthority] at the start of a
 // word, followed by ":".
 func noAuthorityExp() string {
-	return `\b` + anyOf(SchemesNoAuthority...) + `:`
+	return `\b` + anyOf(SchemesNoAuthority) + `:`
 }
 
 func strictExp() string {
-	schemes := `(?:(?i)(?:` + anyOf(Schemes...) + `|` + anyOf(SchemesUnofficial...) + `|` + jdbcScheme + `)://|` + noAuthorityExp() + `)`
+	schemes := `(?:(?i)(?:` + anyOf(Schemes, SchemesUnofficial) + `|` + jdbcScheme + `)://|` + noAuthorityExp() + `)`
 	return schemes + pathCont
 }
 
@@ -257,13 +261,13 @@ func relaxedExp() string {
 	if i < 0 {
 		i = len(TLDs)
 	}
-	asciiTLDs, unicodeTLDs := TLDs[:i:i], TLDs[i:]
+	asciiTLDs, unicodeTLDs := TLDs[:i], TLDs[i:]
 	punycode := `xn--[a-z0-9-]+`
 
 	// Use \b to make sure ASCII TLDs are immediately followed by a word break.
 	// We can't do that with unicode TLDs, as they don't see following
 	// whitespace as a word break.
-	tlds := `(?:(?i)(?:` + punycode + `|` + anyOf(append(asciiTLDs, PseudoTLDs...)...) + `)\b|` + anyOf(unicodeTLDs...) + `)`
+	tlds := `(?:(?i)(?:` + punycode + `|` + anyOf(asciiTLDs, PseudoTLDs) + `)\b|` + anyOf(unicodeTLDs) + `)`
 	domain := subdomain + tlds
 
 	// See https://www.rfc-editor.org/rfc/rfc6874#section-2 for zone IDs.
