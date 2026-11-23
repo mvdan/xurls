@@ -114,8 +114,6 @@ var constantTestCases = []testCase{
 	{`,http://foo.com/bar,more`, `http://foo.com/bar,more`},
 	{`*http://foo.com/bar*`, `http://foo.com/bar`},
 	{`*http://foo.com/bar*more`, `http://foo.com/bar*more`},
-	{`_http://foo.com/bar_`, `http://foo.com/bar_`},
-	{`_http://foo.com/bar_more`, `http://foo.com/bar_more`},
 	{`(http://foo.com/bar)`, `http://foo.com/bar`},
 	{`(http://foo.com/bar)more`, `http://foo.com/bar`},
 	{`[http://foo.com/bar]`, `http://foo.com/bar`},
@@ -235,7 +233,6 @@ var constantTestCases = []testCase{
 	{"http://foo.com/ᠪᠠ\u180eᠡ", true},
 	{"http://foo.com/می\u200cخواهم", true},
 	{`https://shmibbles.me/tmp/自殺でも？.png`, true},
-	{`randomtexthttp://foo.bar/etc`, "http://foo.bar/etc"},
 	{`postgres://user:pass@host.com:5432/path?k=v#f`, true},
 	{`postgres://user:pass@host.com:5432/path?k=v#f`, true},
 	{`zoommtg://zoom.us/join?confno=1234&pwd=xxx`, true},
@@ -425,6 +422,8 @@ func TestRegexes(t *testing.T) {
 		{`请联系support@example.com获取帮助`, `support@example.com`},
 		{`foo.@bar.com`, `bar.com`},
 		{`xmailto:foo@bar.com`, `foo@bar.com`},
+		{`_http://foo.com/bar_`, `foo.com/bar_`},
+		{`randomtexthttp://foo.bar/etc`, `foo.bar/etc`},
 	})
 	doTest(t, "Strict2", Strict(), []testCase{
 		{`http:// foo.com`, nil},
@@ -436,6 +435,8 @@ func TestRegexes(t *testing.T) {
 		{`test.foo.com:8080/path`, nil},
 		{`foo@bar.com`, nil},
 		{`xmailto:foo@bar.com`, nil},
+		{`_http://foo.com/bar_`, nil},
+		{`randomtexthttp://foo.bar/etc`, nil},
 
 		// An IP address in URI host position must be bracketed unless it is IPv4.
 		// https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2

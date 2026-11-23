@@ -251,7 +251,9 @@ func noAuthorityExp() string {
 }
 
 func strictExp() string {
-	schemes := `(?:(?i)(?:` + anyOf(Schemes, SchemesUnofficial) + `|` + jdbcScheme + `)://|` + noAuthorityExp() + `)`
+	// Schemes only match at the start of a word, which also saves the engine
+	// from starting a thread for every scheme at every position.
+	schemes := `(?:(?i)\b(?:` + anyOf(Schemes, SchemesUnofficial) + `|` + jdbcScheme + `)://|` + noAuthorityExp() + `)`
 	return schemes + pathCont
 }
 
