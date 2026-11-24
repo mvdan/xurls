@@ -276,7 +276,8 @@ func writeTrie(b *strings.Builder, entries []trieEntry, depth int, tailDone bool
 			s := entries[i].str
 			_, size := utf8.DecodeRuneInString(s[n:])
 			j := i + 1
-			for j < len(entries) && strings.HasPrefix(entries[j].str[n:], s[n:n+size]) {
+			// Comparing the first byte avoids most calls to HasPrefix.
+			for j < len(entries) && entries[j].str[n] == s[n] && strings.HasPrefix(entries[j].str[n:], s[n:n+size]) {
 				j++
 			}
 			isSingle := len(s) == n+size && j == i+1 && (tailDone || entries[i].tail == "")
