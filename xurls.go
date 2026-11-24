@@ -201,7 +201,8 @@ type trieEntry struct {
 // common prefixes, which is cheaper to parse and compile than a flat alternation.
 // Entries with the same string have their tails merged as alternatives.
 func trie(entries []trieEntry) string {
-	slices.SortFunc(entries, func(a, b trieEntry) int {
+	// A stable sort is cheaper on lists which are mostly sorted already.
+	slices.SortStableFunc(entries, func(a, b trieEntry) int {
 		if a.str != b.str {
 			return strings.Compare(a.str, b.str)
 		}
