@@ -189,7 +189,7 @@ func anyOf(lists ...[]string) string {
 	for i, s := range strs {
 		entries[i].str = s
 	}
-	return trie(entries)
+	return trie(entries, regexp.QuoteMeta)
 }
 
 // trieEntry is a string to match literally, followed by an expression.
@@ -199,8 +199,9 @@ type trieEntry struct {
 
 // trie matches any of the entries, sorting them in place, as a trie on their
 // common prefixes, which is cheaper to parse and compile than a flat alternation.
-// Entries with the same string have their tails merged as alternatives.
-func trie(entries []trieEntry) string {
+// Strings are written with quote, and entries with the same string have their
+// tails merged as alternatives.
+func trie(entries []trieEntry, quote func(string) string) string {
 	// A stable sort is cheaper on lists which are mostly sorted already.
 	slices.SortStableFunc(entries, func(a, b trieEntry) int {
 		if a.str != b.str {
@@ -226,7 +227,7 @@ func trie(entries []trieEntry) string {
 	b.Grow(size) // the size of a flat alternation, which the trie rarely exceeds
 	b.WriteString("(?:")
 	if len(entries) > 0 {
-		writeTrie(&b, entries, 0, false)
+		writeTrie(&b, entries, 0, false, quote)
 	}
 	b.WriteByte(')')
 	return b.String()
@@ -235,7 +236,7 @@ func trie(entries []trieEntry) string {
 // writeTrie writes an expression matching the rest of the entries after the
 // first depth bytes of their strings, which they all share.
 // If tailDone is set, their tails are left for the caller to write.
-func writeTrie(b *strings.Builder, entries []trieEntry, depth int, tailDone bool) {
+func writeTrie(b *strings.Builder, entries []trieEntry, depth int, tailDone bool, quote func(string) string) {
 	// Write the common prefix, ending on a rune boundary.
 	first, last := entries[0].str, entries[len(entries)-1].str
 	n := depth
@@ -245,7 +246,7 @@ func writeTrie(b *strings.Builder, entries []trieEntry, depth int, tailDone bool
 	for n < len(first) && !utf8.RuneStart(first[n]) {
 		n--
 	}
-	b.WriteString(regexp.QuoteMeta(first[depth:n]))
+	b.WriteString(quote(first[depth:n]))
 	// A tail shared by all entries is written once at the end.
 	tail := ""
 	if !tailDone && !slices.ContainsFunc(entries, func(e trieEntry) bool { return e.tail != entries[0].tail }) {
@@ -285,7 +286,7 @@ func writeTrie(b *strings.Builder, entries []trieEntry, depth int, tailDone bool
 				if b.Len() > start {
 					b.WriteByte('|')
 				}
-				writeTrie(b, entries[i:j], n, tailDone)
+				writeTrie(b, entries[i:j], n, tailDone, quote)
 			}
 			i = j
 		}
@@ -309,7 +310,11 @@ func schemesExp() string {
 		entries = append(entries, trieEntry{s, `:`})
 	}
 	entries = append(entries, trieEntry{"jdbc", jdbcSubprotocols + `://`})
-	return `(?i:\b` + trie(entries) + `)`
+	// Under (?i), k and s fold to three runes each, which match faster
+	// as classes than as folded literals.
+	fold := strings.NewReplacer("k", "[k]", "K", "[K]", "s", "[s]", "S", "[S]")
+	quote := func(s string) string { return fold.Replace(regexp.QuoteMeta(s)) }
+	return `(?i:\b` + trie(entries, quote) + `)`
 }
 
 func strictExp() string {
