@@ -57,11 +57,14 @@ const (
 // Word boundaries at either end avoid matching within code like `std::cout`.
 //
 // The expression is a trie on the leading chomps, to keep it small.
-func ipv6AddrMinusEmpty() string {
-	return `(?:\b` + h4 + `:(?:` + ipv6BeforeIPv4(1) + ipv4Addr + `\b|` + ipv6WithoutIPv4(1) + `)|` +
-		// A leading elision, followed by an IPv4 address (preceded by up to 5 chomps)
-		// or up to 7 chomps.
-		`\B::(?:` + upTo(5, h4+`:`) + ipv4Addr + `\b|` + h4 + upTo(6, `:`+h4) + `\b))`
+// It comes in two parts, so that callers can share the leading boundary:
+// addresses starting with a chomp, to follow `\b`, and the rest after
+// a leading elision, to follow `\B::`.
+func ipv6AddrMinusEmpty() (chomp, afterElision string) {
+	chomp = h4 + `:(?:` + ipv6BeforeIPv4(1) + ipv4Addr + `\b|` + ipv6WithoutIPv4(1) + `)`
+	// An IPv4 address (preceded by up to 5 chomps) or up to 7 chomps.
+	afterElision = `(?:` + upTo(5, h4+`:`) + ipv4Addr + `\b|` + h4 + upTo(6, `:`+h4) + `\b)`
+	return chomp, afterElision
 }
 
 // ipv6BeforeIPv4 matches what follows k leading chomps in an IPv6 address
@@ -298,10 +301,11 @@ func writeTrie(b *strings.Builder, entries []trieEntry, depth int, tailDone bool
 	b.WriteString(tail)
 }
 
-// schemesExp matches a scheme at the start of a word, followed by "://" or ":".
+// schemeURLExp matches a URL with a scheme followed by "://" or ":",
+// after a word boundary which callers add.
 // All schemes share one trie, as the engine starts a thread for every
 // alternative at each word boundary, which dominates the cost of matching.
-func schemesExp() string {
+func schemeURLExp() string {
 	var entries []trieEntry
 	for _, s := range slices.Concat(Schemes, SchemesUnofficial) {
 		entries = append(entries, trieEntry{s, `://`})
@@ -314,11 +318,11 @@ func schemesExp() string {
 	// as classes than as folded literals.
 	fold := strings.NewReplacer("k", "[k]", "K", "[K]", "s", "[s]", "S", "[S]")
 	quote := func(s string) string { return fold.Replace(regexp.QuoteMeta(s)) }
-	return `(?i:\b` + trie(entries, quote) + `)`
+	return `(?i:` + trie(entries, quote) + `)` + pathCont()
 }
 
 func strictExp() string {
-	return schemesExp() + pathCont()
+	return `\b` + schemeURLExp()
 }
 
 func relaxedExp() string {
@@ -349,8 +353,8 @@ func relaxedExp() string {
 
 	// See https://www.rfc-editor.org/rfc/rfc6874#section-2 for zone IDs.
 	zoneID := `(?:%25[` + unreservedChar + `%]+)?`
-	ipv6 := ipv6AddrMinusEmpty()
-	hostName := `(?:` + domain + `|\[(?:` + ipv6 + `|::)` + zoneID + `\]|\b` + ipv4Addr + `\b)`
+	v6Chomp, v6AfterElision := ipv6AddrMinusEmpty()
+	hostName := `(?:` + domain + `|\[(?:` + v6Chomp + `|::` + v6AfterElision + `?)` + zoneID + `\]|\b` + ipv4Addr + `\b)`
 	webURL := hostName + port + `(?:[/?#]` + pathCont() + `|/)?`
 	// Leave out scripts written without spaces, such as Han or Thai,
 	// so that an email does not take in the text before it.
@@ -358,7 +362,9 @@ func relaxedExp() string {
 	// limitation, but such email addresses are rare in practice.
 	atom := `[\p{Latin}\p{Greek}\p{Cyrillic}\p{Inherited}0-9_%\-+]+`
 	email := `(?P<relaxedEmail>` + atom + `(?:[.']` + atom + `)*@` + domain + `)`
-	return strictExp() + `|` + webURL + `|` + email + `|` + ipv6
+	// Strict and bare IPv6 addresses share a word boundary,
+	// as each boundary is tested at every position.
+	return `\b(?:` + schemeURLExp() + `|` + v6Chomp + `)|` + webURL + `|` + email + `|\B::` + v6AfterElision
 }
 
 // Strict produces a regexp that matches any URL with a scheme in the
