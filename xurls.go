@@ -131,10 +131,10 @@ func balancedUcs() string {
 // in [SchemesNoAuthority] followed by ":" at the start of a word.
 // It is built at init time, so later changes to [SchemesNoAuthority] do not
 // affect it.
-var AnyScheme = `(?:(?:` + jdbcScheme + `|[a-zA-Z][a-zA-Z0-9.\-+]*)://|` + noAuthorityExp() + `)`
+var AnyScheme = `(?:(?:jdbc` + jdbcSubprotocols + `|[a-zA-Z][a-zA-Z0-9.\-+]*)://|\b` + anyOf(SchemesNoAuthority) + `:)`
 
-// jdbcScheme matches JDBC schemes with subprotocols, as in "jdbc:mysql://".
-const jdbcScheme = `jdbc(?::[a-z0-9.\-]+)+`
+// jdbcSubprotocols matches JDBC subprotocols, as in "jdbc:mysql://".
+const jdbcSubprotocols = `(?::[a-z0-9.\-]+)+`
 
 // SchemesNoAuthority is a sorted list of some well-known url schemes that are
 // followed by ":" instead of "://". The list includes both officially
@@ -182,31 +182,61 @@ var (
 	relaxedInit sync.Once
 )
 
-// anyOf matches any of the strings in lists. It writes them as a trie on their
-// common prefixes, which is cheaper to parse and compile than a flat alternation.
+// anyOf matches any of the strings in lists.
 func anyOf(lists ...[]string) string {
 	strs := slices.Concat(lists...)
-	slices.Sort(strs)
-	strs = slices.Compact(strs)
+	entries := make([]trieEntry, len(strs))
+	for i, s := range strs {
+		entries[i].str = s
+	}
+	return trie(entries)
+}
+
+// trieEntry is a string to match literally, followed by an expression.
+type trieEntry struct {
+	str, tail string
+}
+
+// trie matches any of the entries, sorting them in place, as a trie on their
+// common prefixes, which is cheaper to parse and compile than a flat alternation.
+// Entries with the same string have their tails merged as alternatives.
+func trie(entries []trieEntry) string {
+	slices.SortFunc(entries, func(a, b trieEntry) int {
+		if a.str != b.str {
+			return strings.Compare(a.str, b.str)
+		}
+		return strings.Compare(a.tail, b.tail)
+	})
+	entries = slices.Compact(entries)
+	merged := entries[:0]
+	for _, e := range entries {
+		if n := len(merged); n > 0 && merged[n-1].str == e.str {
+			merged[n-1].tail = `(?:` + merged[n-1].tail + `|` + e.tail + `)`
+		} else {
+			merged = append(merged, e)
+		}
+	}
+	entries = merged
 	size := len("(?:)")
-	for _, s := range strs {
-		size += len(s) + len("|")
+	for _, e := range entries {
+		size += len(e.str) + len(e.tail) + len("|")
 	}
 	var b strings.Builder
 	b.Grow(size) // the size of a flat alternation, which the trie rarely exceeds
 	b.WriteString("(?:")
-	if len(strs) > 0 {
-		writeTrie(&b, strs, 0)
+	if len(entries) > 0 {
+		writeTrie(&b, entries, 0, false)
 	}
 	b.WriteByte(')')
 	return b.String()
 }
 
-// writeTrie writes an expression matching the rest of the sorted and unique strs
-// after their first depth bytes, which they all share.
-func writeTrie(b *strings.Builder, strs []string, depth int) {
+// writeTrie writes an expression matching the rest of the entries after the
+// first depth bytes of their strings, which they all share.
+// If tailDone is set, their tails are left for the caller to write.
+func writeTrie(b *strings.Builder, entries []trieEntry, depth int, tailDone bool) {
 	// Write the common prefix, ending on a rune boundary.
-	first, last := strs[0], strs[len(strs)-1]
+	first, last := entries[0].str, entries[len(entries)-1].str
 	n := depth
 	for n < len(first) && first[n] == last[n] {
 		n++
@@ -215,30 +245,45 @@ func writeTrie(b *strings.Builder, strs []string, depth int) {
 		n--
 	}
 	b.WriteString(regexp.QuoteMeta(first[depth:n]))
-	// Only the first string, being the shortest, may end here.
+	// A tail shared by all entries is written once at the end.
+	tail := ""
+	if !tailDone && !slices.ContainsFunc(entries, func(e trieEntry) bool { return e.tail != entries[0].tail }) {
+		tail, tailDone = entries[0].tail, true
+	}
+	// Only the first string, being the shortest, may end here,
+	// in which case its own tail is an alternative to the rest.
+	end := ""
 	optional := len(first) == n
 	if optional {
-		strs = strs[1:]
-		if len(strs) == 0 {
+		if !tailDone {
+			end = entries[0].tail
+			optional = end == ""
+		}
+		entries = entries[1:]
+		if len(entries) == 0 {
+			b.WriteString(tail)
 			return
 		}
 	}
-	// Group the strings by their next rune. Groups which are a single rune
+	// Group the entries by their next rune. Groups which are a single rune
 	// go last, so that the parser merges them into one character class.
 	b.WriteString("(?:")
 	start := b.Len()
+	b.WriteString(end)
 	for _, single := range []bool{false, true} {
-		for i := 0; i < len(strs); {
-			_, size := utf8.DecodeRuneInString(strs[i][n:])
+		for i := 0; i < len(entries); {
+			s := entries[i].str
+			_, size := utf8.DecodeRuneInString(s[n:])
 			j := i + 1
-			for j < len(strs) && strings.HasPrefix(strs[j][n:], strs[i][n:n+size]) {
+			for j < len(entries) && strings.HasPrefix(entries[j].str[n:], s[n:n+size]) {
 				j++
 			}
-			if single == (len(strs[i]) == n+size && j == i+1) {
+			isSingle := len(s) == n+size && j == i+1 && (tailDone || entries[i].tail == "")
+			if single == isSingle {
 				if b.Len() > start {
 					b.WriteByte('|')
 				}
-				writeTrie(b, strs[i:j], n)
+				writeTrie(b, entries[i:j], n, tailDone)
 			}
 			i = j
 		}
@@ -247,19 +292,26 @@ func writeTrie(b *strings.Builder, strs []string, depth int) {
 	if optional {
 		b.WriteByte('?')
 	}
+	b.WriteString(tail)
 }
 
-// noAuthorityExp matches a scheme in [SchemesNoAuthority] at the start of a
-// word, followed by ":".
-func noAuthorityExp() string {
-	return `\b` + anyOf(SchemesNoAuthority) + `:`
+// schemesExp matches a scheme at the start of a word, followed by "://" or ":".
+// All schemes share one trie, as the engine starts a thread for every
+// alternative at each word boundary, which dominates the cost of matching.
+func schemesExp() string {
+	var entries []trieEntry
+	for _, s := range slices.Concat(Schemes, SchemesUnofficial) {
+		entries = append(entries, trieEntry{s, `://`})
+	}
+	for _, s := range SchemesNoAuthority {
+		entries = append(entries, trieEntry{s, `:`})
+	}
+	entries = append(entries, trieEntry{"jdbc", jdbcSubprotocols + `://`})
+	return `(?i:\b` + trie(entries) + `)`
 }
 
 func strictExp() string {
-	// Schemes only match at the start of a word, which also saves the engine
-	// from starting a thread for every scheme at every position.
-	schemes := `(?:(?i)\b(?:` + anyOf(Schemes, SchemesUnofficial) + `|` + jdbcScheme + `)://|` + noAuthorityExp() + `)`
-	return schemes + pathCont()
+	return schemesExp() + pathCont()
 }
 
 func relaxedExp() string {
