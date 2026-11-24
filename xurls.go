@@ -5,9 +5,9 @@
 package xurls
 
 import (
-	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -90,11 +90,13 @@ func upTo(n int, exp string) string {
 	if n == 0 {
 		return ""
 	}
-	return fmt.Sprintf(`(?:%s){0,%d}`, exp, n)
+	return `(?:` + exp + `){0,` + strconv.Itoa(n) + `}`
 }
 
 // pathCont matches the rest of a URL after its scheme or host.
-var pathCont = `(?:[` + midIChar + `]*(?:` + balanced(3) + `|` + balancedUcs() + `|[` + endIChar + `]))+`
+func pathCont() string {
+	return `(?:[` + midIChar + `]*(?:` + balanced(3) + `|` + balancedUcs() + `|[` + endIChar + `]))+`
+}
 
 // balanced matches ASCII brackets in balanced pairs, nested up to depth levels.
 func balanced(depth int) string {
@@ -111,12 +113,15 @@ func balanced(depth int) string {
 // balanced ASCII brackets.
 func balancedUcs() string {
 	pairs := []rune(ucsBracketPairs)
+	inner := `(?:[` + midIChar + `]|` + balanced(1) + `)*`
 	var b strings.Builder
 	for i := 0; i < len(pairs); i += 2 {
 		if i > 0 {
 			b.WriteByte('|')
 		}
-		fmt.Fprintf(&b, "%c(?:[%s]|%s)*%c", pairs[i], midIChar, balanced(1), pairs[i+1])
+		b.WriteRune(pairs[i])
+		b.WriteString(inner)
+		b.WriteRune(pairs[i+1])
 	}
 	return b.String()
 }
@@ -254,7 +259,7 @@ func strictExp() string {
 	// Schemes only match at the start of a word, which also saves the engine
 	// from starting a thread for every scheme at every position.
 	schemes := `(?:(?i)\b(?:` + anyOf(Schemes, SchemesUnofficial) + `|` + jdbcScheme + `)://|` + noAuthorityExp() + `)`
-	return schemes + pathCont
+	return schemes + pathCont()
 }
 
 func relaxedExp() string {
@@ -276,7 +281,7 @@ func relaxedExp() string {
 	zoneID := `(?:%25[` + unreservedChar + `%]+)?`
 	ipv6 := ipv6AddrMinusEmpty()
 	hostName := `(?:` + domain + `|\[(?:` + ipv6 + `|::)` + zoneID + `\]|\b` + ipv4Addr + `\b)`
-	webURL := hostName + port + `(?:[/?#]` + pathCont + `|/)?`
+	webURL := hostName + port + `(?:[/?#]` + pathCont() + `|/)?`
 	// Leave out scripts written without spaces, such as Han or Thai,
 	// so that an email does not take in the text before it.
 	// Other scripts such as Hangul or Arabic are left out too, which is a known
@@ -315,7 +320,7 @@ func Relaxed() *regexp.Regexp {
 // The expression matches case-insensitively and has no left boundary,
 // so "https?://" also matches within "xhttps://example.com".
 func StrictMatchingScheme(exp string) (*regexp.Regexp, error) {
-	strictMatching := `(?i)(?:` + exp + `)(?-i)` + pathCont
+	strictMatching := `(?i)(?:` + exp + `)(?-i)` + pathCont()
 	re, err := regexp.Compile(strictMatching)
 	if err != nil {
 		return nil, err
