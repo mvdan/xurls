@@ -323,10 +323,21 @@ func relaxedExp() string {
 	asciiTLDs, unicodeTLDs := TLDs[:i], TLDs[i:]
 	punycode := `xn--[a-z0-9-]+`
 
-	// Use \b to make sure ASCII TLDs are immediately followed by a word break.
-	// We can't do that with unicode TLDs, as they don't see following
-	// whitespace as a word break.
-	tlds := `(?:(?i)(?:` + punycode + `|` + anyOf(asciiTLDs, PseudoTLDs) + `)\b|` + anyOf(unicodeTLDs) + `)`
+	// ASCII TLDs must be followed by a word break. Unicode TLDs can't be,
+	// as they don't see following whitespace as a word break.
+	// As a TLD follows a dot, a word break before it also tells which trie can
+	// match, sparing the engine threads for the other. TLDs starting with 'k' or
+	// 's' stay ungated, as those also fold to the non-word Kelvin and long s signs.
+	// No Unicode TLD starts with a character which folds to a word character.
+	var gated, ungated []string
+	for _, tld := range slices.Concat(asciiTLDs, PseudoTLDs) {
+		if c := tld[0]; 'a' <= c && c <= 'z' && c != 'k' && c != 's' {
+			gated = append(gated, tld)
+		} else {
+			ungated = append(ungated, tld)
+		}
+	}
+	tlds := `(?:(?i)\b(?:` + punycode + `|` + anyOf(gated) + `)\b|` + anyOf(ungated) + `\b|\B` + anyOf(unicodeTLDs) + `)`
 	domain := subdomain + tlds
 
 	// See https://www.rfc-editor.org/rfc/rfc6874#section-2 for zone IDs.
