@@ -101,6 +101,8 @@ var constantTestCases = []testCase{
 	{`mid:960830.1639@XIson.com`, true},
 	{`matrix:r/somewhere:example.org`, true},
 	{`matrix:roomid/somewhere:example.org/e/event?via=elsewhere.ca`, true},
+	{`nano:nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3?amount=1000000000000000000000000000000&label=foo`, true},
+	{`(nano:nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3)`, `nano:nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3`},
 	{`http://foo.com`, true},
 	{`http://foo.co.uk`, true},
 	{`http://foo.random`, true},

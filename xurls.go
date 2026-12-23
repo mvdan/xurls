@@ -151,6 +151,7 @@ var SchemesNoAuthority = []string{
 	`mailto`,  // Mail
 	`matrix`,  // Matrix
 	`mid`,     // Message-ID
+	`nano`,    // Nano (XNO) payments
 	`sms`,     // SMS
 	`tel`,     // Telephone
 	`xmpp`,    // XMPP
